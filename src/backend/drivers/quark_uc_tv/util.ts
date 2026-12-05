@@ -55,9 +55,15 @@ export class ClientQuarkUcTv {
   private addition: DriverQuarkUcTvAddition
   private accessToken = ""
   private deviceId: string
+  private onTokenUpdate?: (token: string) => void | Promise<void>
 
-  constructor(addition: DriverQuarkUcTvAddition) {
+  constructor(
+    addition: DriverQuarkUcTvAddition,
+    onTokenUpdate?: (token: string) => void | Promise<void>,
+  ) {
     this.addition = addition
+    this.onTokenUpdate = onTokenUpdate
+
     // UI 下拉传入的是 "Quark"/"UC"（首字母大写），协议端固定小写键
     const variantKey = (addition.variant || "quark").toLowerCase()
     this.conf =
@@ -151,11 +157,9 @@ export class ClientQuarkUcTv {
       req_id: reqId,
       ...this.deviceQuery(),
     }
-    if (this.accessToken) {
-      body.refresh_token = this.addition.refresh_token
-    } else {
-      body.refresh_token = this.addition.refresh_token
-    }
+
+    body.refresh_token = this.addition.refresh_token
+
     const resp = await fetch(`${this.conf.codeApi}${pathname}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -164,10 +168,16 @@ export class ClientQuarkUcTv {
     const data: any = await resp.json().catch(() => ({}))
     if (data?.code !== 200)
       throw new Error(`[QuarkTV] ${data?.message || "token refresh failed"}`)
+
     const d = data.data || {}
     if (!d.access_token) throw new Error("[QuarkTV] refresh token empty")
+
     this.accessToken = d.access_token
-    if (d.refresh_token) this.addition.refresh_token = d.refresh_token
+
+    if (d.refresh_token) {
+      this.addition.refresh_token = d.refresh_token
+      await this.onTokenUpdate?.(d.refresh_token)
+    }
   }
 
   async getFiles(parentFid: string): Promise<QuarkTvFile[]> {
@@ -176,6 +186,7 @@ export class ClientQuarkUcTv {
     const pageSize = 100
     const desc = this.addition.order_direction === "asc" ? "0" : "1"
     const orderBy = this.addition.order_by === "file_name" ? "1" : "3"
+
     while (true) {
       const resp = await this.request<QuarkTvCommonResp>("/file", "GET", {
         method: "list",
@@ -189,12 +200,15 @@ export class ClientQuarkUcTv {
         page_size: String(pageSize),
         page_index: String(pageIndex),
       })
+
       const data = resp.data as QuarkTvFilesData | undefined
       if (data?.files) all.push(...data.files)
+
       const total = data?.total_count || 0
       if (pageIndex * pageSize >= total) break
       pageIndex++
     }
+
     return all
   }
 
@@ -207,11 +221,13 @@ export class ClientQuarkUcTv {
         resolution: "low,normal,high,super,2k,4k",
         support: "dolby_vision",
       })
+
       const data = resp.data as QuarkTvStreamingData | undefined
       const url = data?.video_info?.find((v) => v.url)?.url || ""
       if (!url) throw new Error("[QuarkTV] no streaming link found")
       return url
     }
+
     const resp = await this.request<QuarkTvCommonResp>("/file", "GET", {
       method: "download",
       group_by: "source",
@@ -219,6 +235,7 @@ export class ClientQuarkUcTv {
       resolution: "low,normal,high,super,2k,4k",
       support: "dolby_vision",
     })
+
     const data = resp.data as QuarkTvDownloadData | undefined
     if (!data?.download_url) throw new Error("[QuarkTV] empty download url")
     return data.download_url
