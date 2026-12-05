@@ -383,7 +383,40 @@ async function createDriver(
     normDriver === "uctv" ||
     normDriver === "quark_uc_tv"
   ) {
-    driver = new DriverQuarkUcTv(parseAddition(storageConfig))
+    const addition = parseAddition(storageConfig)
+
+    driver = new DriverQuarkUcTv(
+      addition,
+      async (refreshToken: string) => {
+        try {
+          const db = await getDb()
+          const st = (db.storages || []).find(
+            (s: any) => s.id === storageConfig?.id,
+          )
+          if (!st) return
+
+          const stAddition =
+            typeof st.addition === "string"
+              ? JSON.parse(st.addition || "{}")
+              : st.addition || {}
+
+          stAddition.refresh_token = refreshToken
+          st.addition = JSON.stringify(stAddition)
+
+          // Keep the in-flight storage config in sync so an admin update
+          // cannot overwrite the newly rotated refresh token.
+          storageConfig.addition = st.addition
+
+          // The admin update path persists its updated storage object itself.
+          if (deferredTokenPersistence.has(storageConfig)) return
+
+          await saveDb(db)
+        } catch (e) {
+          console.warn("[QuarkTV] failed to persist refresh token:", e)
+        }
+      },
+    )
+
     await driver.init?.()
   } else if (
     normDriver === "123open" ||
